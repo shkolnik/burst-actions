@@ -94,7 +94,7 @@ place, so it can reference all of them. It is not run per job.
 - **Anything it installs lands on the root volume**, which is the volume `volume_gb` sizes — so a
   container daemon installed here needs no data-root relocation.
 - **Failure fails the bake**, loudly, before any fleet launches.
-- **Budget: about 6.9 KB (6986 bytes measured with no custom script).** The rendered script is
+- **Budget: 6931 bytes (measured; the largest custom script that bakes).** The rendered script is
   embedded in EC2 user-data, which AWS caps at 16384 bytes; burst's own payload takes about 9.4 KB
   of that. An over-budget script is refused at bake time, with an error naming the byte counts and
   how much to trim — this is a limit on the script's own size, not on what it downloads or

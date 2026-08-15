@@ -442,4 +442,25 @@ mod tests {
             "burst's bake payload is {ours} bytes, leaving only {headroom} for the custom provision script"
         );
     }
+
+    /// The number three docs quote. Pinned here so burst's payload cannot
+    /// grow past it silently: if this fails, either shrink the payload or
+    /// update runner-contract.md, config.example.toml and README.md together.
+    #[test]
+    fn the_documented_provision_budget_is_the_real_one() {
+        const DOCUMENTED: usize = 6931;
+        let fits = |n: usize| {
+            let c = "x".repeat(n);
+            check_bake_user_data_fits(&render_provision("2.320.0", Some(c.as_str())).unwrap(), n)
+                .is_ok()
+        };
+        assert!(
+            fits(DOCUMENTED),
+            "a {DOCUMENTED}-byte provision script must fit"
+        );
+        assert!(
+            !fits(DOCUMENTED + 1),
+            "{DOCUMENTED} must be the largest that fits"
+        );
+    }
 }

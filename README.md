@@ -122,7 +122,7 @@ repo = "owner/repo"
 # Shell script appended to burst's provisioning script and run as root at bake
 # time, for packages your jobs need. Path is relative to this file. Its bytes
 # are part of the image cache key, so editing it forces a rebake. Budget is
-# about 6.9 KB; over-budget is refused at bake time with the exact byte counts.
+# 6931 bytes; over-budget is refused at bake time with the exact byte counts.
 #provision = ".burst/provision.sh"
 
 # ---- cost -------------------------------------------------------------------

@@ -189,7 +189,7 @@ fn init_writes_a_config_in_an_unconfigured_directory() {
     assert!(written.contains("repo = \"octo/widgets\""), "{written}");
 }
 
-/// `--detach` is the non-interactive spelling of Ctrl-C. This asserts the
+/// `--detach` launches and exits without watching. This asserts the
 /// flag parses and reaches the command (the run fails later, on credentials);
 /// a parse rejection would exit 2 with a clap usage error instead.
 #[test]
