@@ -38,6 +38,9 @@ enum Cmd {
         /// EC2 key pair name to allow SSH debug access
         #[arg(long)]
         ssh_key: Option<String>,
+        /// Launch and exit instead of watching the fleet drain
+        #[arg(long)]
+        detach: bool,
     },
     /// Write an annotated burst.toml into the current directory
     Init {
@@ -114,6 +117,7 @@ fn main() -> ExitCode {
             spot,
             yes,
             ssh_key,
+            detach,
         } => match burst::commands::up::run(
             &config,
             &burst::commands::up::UpArgs {
@@ -122,6 +126,7 @@ fn main() -> ExitCode {
                 spot,
                 yes,
                 ssh_key,
+                detach,
             },
         ) {
             Ok(()) => ExitCode::SUCCESS,

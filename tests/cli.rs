@@ -189,6 +189,28 @@ fn init_writes_a_config_in_an_unconfigured_directory() {
     assert!(written.contains("repo = \"octo/widgets\""), "{written}");
 }
 
+/// `--detach` is the non-interactive spelling of Ctrl-C. This asserts the
+/// flag parses and reaches the command (the run fails later, on credentials);
+/// a parse rejection would exit 2 with a clap usage error instead.
+#[test]
+fn up_accepts_detach() {
+    burst()
+        .env_remove("BURST_GITHUB_TOKEN")
+        .env_remove("GITHUB_TOKEN")
+        .env_remove("AWS_ACCESS_KEY_ID")
+        .env_remove("AWS_SECRET_ACCESS_KEY")
+        .env_remove("AWS_SESSION_TOKEN")
+        .env_remove("AWS_PROFILE")
+        .env_remove("AWS_REGION")
+        .env_remove("AWS_DEFAULT_REGION")
+        .env("AWS_CONFIG_FILE", "/nonexistent/config")
+        .env("AWS_SHARED_CREDENTIALS_FILE", "/nonexistent/credentials")
+        .args(["up", "1", "--detach", "--repo", "octo/widgets"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("error:"));
+}
+
 /// The help's setup banner is situational: it names only what this directory
 /// is missing, and disappears entirely once nothing is.
 #[test]

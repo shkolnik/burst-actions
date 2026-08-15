@@ -21,6 +21,7 @@ pub struct UpArgs {
     pub spot: bool,
     pub yes: bool,
     pub ssh_key: Option<String>,
+    pub detach: bool,
 }
 
 /// Poll until every watched instance is gone. Returns Detached if Ctrl-C
@@ -327,6 +328,12 @@ pub fn run(config: &Config, args: &UpArgs) -> Result<(), Error> {
 
     // 10. Watch — observer only (invariant 3).
     let _ = ctrlc::set_handler(|| DETACH.store(true, Ordering::SeqCst));
+    // --detach is the non-interactive spelling of Ctrl-C: arming the same
+    // flag before the first poll gives it the same exit path and the same
+    // message, so there is one authoring site for both.
+    if args.detach {
+        DETACH.store(true, Ordering::SeqCst);
+    }
     let watch_ids: Vec<String> = manifest.instances.iter().map(|r| r.id.clone()).collect();
     match watch(
         &mut p.cloud,
