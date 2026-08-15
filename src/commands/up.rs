@@ -150,10 +150,13 @@ fn sleep_unless_detached(detach: &AtomicBool, total: Duration, slice: Duration) 
 }
 
 /// Watch is scoped to the local manifest: only `ids` (the instances this
-/// invocation launched or knowingly adopted) count as fleet. A concurrent
-/// invocation's instances — even same repo, same tags — are invisible here,
-/// so this watcher exits when *its* fleet is gone, not when the repo
-/// quiesces.
+/// invocation launched or knowingly adopted) count as fleet, so this watcher
+/// exits when *its* fleet is gone, not when the repo quiesces.
+///
+/// The other invocation whose instances are invisible here is never a second
+/// one on this host — the per-repo lock refuses that outright. It is one on
+/// another host, which decision 7 permits with a confirm prompt and no
+/// cross-host lock.
 pub fn watch(
     cloud: &mut impl Cloud,
     repo: &RepoId,
