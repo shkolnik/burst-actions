@@ -389,10 +389,32 @@ mod tests {
         let rendered = render_provision("2.320.0", Some(custom.as_str())).unwrap();
         let err = check_bake_user_data_fits(&rendered, custom.len())
             .expect_err("an 8 KB custom provision script cannot fit");
-        let msg = err.to_string();
-        for needle in ["16384", "8000", "trim"] {
-            assert!(msg.contains(needle), "{needle} missing from: {msg}");
-        }
+
+        // The message tells the user how many bytes to trim, so the fields
+        // are pinned by identity rather than by substring: swapping any two
+        // of them still spells plausible English.
+        let Error::UserDataTooLarge {
+            total,
+            limit,
+            burst_bytes,
+            custom_bytes,
+            over,
+        } = &err
+        else {
+            panic!("expected Error::UserDataTooLarge, got {err:?}")
+        };
+        assert_eq!(*limit, EC2_USER_DATA_MAX);
+        assert_eq!(*custom_bytes, custom.len());
+        assert_eq!(
+            *burst_bytes + *custom_bytes,
+            *total,
+            "burst_bytes is the remainder"
+        );
+        assert_eq!(
+            *total - *over,
+            EC2_USER_DATA_MAX,
+            "trimming exactly `over` bytes must land on the limit"
+        );
     }
 
     #[test]
