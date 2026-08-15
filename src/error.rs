@@ -70,4 +70,14 @@ pub enum Error {
         requested: u32,
         message: String,
     },
+    #[error(
+        "bake user-data is {total} bytes, over EC2's {limit}-byte limit: burst's own payload is {burst_bytes} and the `provision` script adds {custom_bytes} — trim the provision script by at least {over} bytes, or move the work into the base AMI"
+    )]
+    UserDataTooLarge {
+        total: usize,
+        limit: usize,
+        burst_bytes: usize,
+        custom_bytes: usize,
+        over: usize,
+    },
 }

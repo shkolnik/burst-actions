@@ -8,7 +8,7 @@ use crate::cloud::aws::{AwsCloud, AwsContext};
 use crate::config::Config;
 use crate::error::Error;
 use crate::github;
-use crate::payload::render_provision;
+use crate::payload::{check_bake_user_data_fits, render_provision};
 use crate::schema::{ImageKeyInputs, image_key};
 
 /// Everything up/bake share before any fleet decision: GitHub client +
@@ -61,6 +61,7 @@ pub fn prepare(config: &Config) -> Result<Prepared, Error> {
         None => None,
     };
     let rendered = render_provision(&agent_version, custom.as_deref())?;
+    check_bake_user_data_fits(&rendered, custom.as_deref().map_or(0, str::len))?;
     let key = image_key(&ImageKeyInputs {
         provisioning_script: rendered.as_bytes(),
         base_image_id: &base_ami,
