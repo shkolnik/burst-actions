@@ -117,9 +117,7 @@ pub fn wrap_provision_for_bake(provisioning_script: &str) -> Result<String, Erro
 pub const EC2_USER_DATA_MAX: usize = 16384;
 
 /// Refuse a `provision` script that cannot launch, at the point the sizes are
-/// first known. Without this the rejection arrives from `RunInstances` during
-/// a bake — an over-long script discovered by a failed boot rather than by a
-/// refused edit.
+/// first known.
 pub fn check_bake_user_data_fits(rendered: &str, custom_bytes: usize) -> Result<(), Error> {
     let total = wrap_provision_for_bake(rendered)?.len();
     if total <= EC2_USER_DATA_MAX {
@@ -415,6 +413,14 @@ mod tests {
             EC2_USER_DATA_MAX,
             "trimming exactly `over` bytes must land on the limit"
         );
+
+        // The fields are only useful if they reach the user: the rendered
+        // message must carry every one of them, so dropping a placeholder
+        // from the #[error] format fails here rather than in a support thread.
+        let msg = err.to_string();
+        for n in [*total, *limit, *burst_bytes, *custom_bytes, *over] {
+            assert!(msg.contains(&n.to_string()), "{n} missing from: {msg}");
+        }
     }
 
     #[test]

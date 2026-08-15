@@ -25,7 +25,8 @@ pub struct UpArgs {
 }
 
 /// Poll until every watched instance is gone. Returns Detached if Ctrl-C
-/// was received (closed set — the caller matches exhaustively).
+/// was received, or if `--detach` skipped the poll entirely (closed set —
+/// the caller matches exhaustively).
 #[derive(Debug, PartialEq, Eq)]
 pub enum WatchOutcome {
     FleetGone,
@@ -147,6 +148,16 @@ fn sleep_unless_detached(detach: &AtomicBool, total: Duration, slice: Duration) 
         }
         std::thread::sleep(remaining.min(slice));
     }
+}
+
+/// `--detach` reports the manifest instead of polling: `DescribeInstances`
+/// is eventually consistent on the launch-time tags a fleet is filtered by,
+/// so one poll can answer "empty" over instances launched seconds ago — and
+/// that answer is `FleetGone`, which disarms the kill schedules and deletes
+/// the statefile. Ctrl-C detach keeps polling because by then a poll has
+/// already succeeded. Returns the live count to report, or None to watch.
+fn detach_without_polling(detach_requested: bool, manifest_len: usize) -> Option<usize> {
+    (detach_requested && manifest_len > 0).then_some(manifest_len)
 }
 
 /// Watch is scoped to the local manifest: only `ids` (the instances this
@@ -331,23 +342,22 @@ pub fn run(config: &Config, args: &UpArgs) -> Result<(), Error> {
 
     // 10. Watch — observer only (invariant 3).
     let _ = ctrlc::set_handler(|| DETACH.store(true, Ordering::SeqCst));
-    // --detach is the non-interactive spelling of Ctrl-C: arming the same
-    // flag before the first poll gives it the same exit path and the same
-    // message, so there is one authoring site for both.
-    if args.detach {
-        DETACH.store(true, Ordering::SeqCst);
-    }
     let watch_ids: Vec<String> = manifest.instances.iter().map(|r| r.id.clone()).collect();
-    match watch(
-        &mut p.cloud,
-        &config.repo,
-        &watch_ids,
-        &DETACH,
-        Duration::from_secs(30),
-    )? {
+    let outcome = match detach_without_polling(args.detach, manifest.instances.len()) {
+        Some(live) => WatchOutcome::Detached { live },
+        None => watch(
+            &mut p.cloud,
+            &config.repo,
+            &watch_ids,
+            &DETACH,
+            Duration::from_secs(30),
+        )?,
+    };
+    match outcome {
         WatchOutcome::Detached { live } => {
             println!(
-                "detaching — fleet still running ({live} instances); it will finish and self-terminate. Re-run `burst up` to re-attach, `burst down` to tear down"
+                "detaching — fleet still running ({live} instances); it will finish and self-terminate. {hint}",
+                hint = crate::error::REATTACH_HINT
             );
             // The statefile stays: it is the adoptable-residue signal.
             Ok(())
@@ -778,6 +788,25 @@ mod tests {
         assert!(
             start.elapsed() >= Duration::from_millis(120),
             "slicing must not shorten the poll interval"
+        );
+    }
+
+    /// The FleetGone branch disarms kill schedules and deletes the statefile.
+    /// Reaching it because one eventually-consistent poll missed a fleet
+    /// launched seconds ago would report "all clean" over live instances, so
+    /// --detach must not poll at all while the manifest holds anything.
+    #[test]
+    fn detach_reports_the_manifest_and_never_polls() {
+        assert_eq!(detach_without_polling(true, 3), Some(3));
+        assert_eq!(
+            detach_without_polling(true, 0),
+            None,
+            "an empty manifest has nothing to detach from — watch settles it"
+        );
+        assert_eq!(
+            detach_without_polling(false, 3),
+            None,
+            "without --detach the watcher polls as before"
         );
     }
 

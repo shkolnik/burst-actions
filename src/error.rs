@@ -1,3 +1,8 @@
+/// How a caller gets back to a fleet that is still running. `burst up` alone
+/// is a usage error — the count or `--auto` is required — so the re-attach
+/// spelling is `burst up 0`, which launches nothing and watches what is live.
+pub const REATTACH_HINT: &str = "`burst up 0` re-attaches, `burst down` tears down";
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("invalid repository {given:?}: expected owner/repo (letters, digits, . _ -)")]
@@ -63,7 +68,8 @@ pub enum Error {
     )]
     NoDefaultSubnet { region: String, vpc_id: String },
     #[error(
-        "launched {launched} of {requested} instances, then: {message} — the launched fleet is tagged, kill-armed, and recorded; it will drain and self-terminate. Re-run `burst up` to re-attach, `burst down` to tear down"
+        "launched {launched} of {requested} instances, then: {message} — the launched fleet is tagged, kill-armed, and recorded; it will drain and self-terminate. {}",
+        REATTACH_HINT
     )]
     PartialLaunch {
         launched: u32,
