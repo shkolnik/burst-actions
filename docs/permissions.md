@@ -243,7 +243,7 @@ What each statement serves:
 
 | Permission | Level | Serves |
 |---|---|---|
-| Administration | Read & write | `generate-jitconfig` minting; never-connected registration cleanup; reading the fork-approval Actions setting (invariant 5 preflight) |
+| Administration | Read & write | `generate-jitconfig` minting; never-connected registration cleanup; reading the fork-approval Actions setting (invariant 5 preflight; on a private repository, which answers that endpoint with a 422, the private-repository fork settings instead) |
 | Actions | Read | `--auto`'s queued-run/job listing |
 | Metadata | Read | implied baseline |
 

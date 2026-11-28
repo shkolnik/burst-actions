@@ -202,6 +202,121 @@ pub fn preflight_fork_approval(repo: &RepoId, policy: ForkApprovalPolicy) -> Res
     }
 }
 
+/// A non-2xx GitHub response as `Error::GitHub`: the body's `message` field
+/// (or the raw text), with 401/403 reworded per design decision 8. The one
+/// authoring site for that wording.
+fn error_from_response(op: &'static str, status: u16, body_text: &str) -> Error {
+    let message = serde_json::from_str::<serde_json::Value>(body_text)
+        .ok()
+        .and_then(|v| {
+            v.get("message")
+                .and_then(|m| m.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| body_text.to_string());
+    let message = if status == 401 || status == 403 {
+        format!("token invalid or expired — rotate it ({message})")
+    } else {
+        message
+    };
+    Error::GitHub {
+        op,
+        status,
+        message,
+    }
+}
+
+/// What the contributor-approval endpoint answered — a closed set, so `up`
+/// must handle the private-repository case explicitly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContributorApproval {
+    Policy(ForkApprovalPolicy),
+    /// The repository is private: the contributor-approval setting does not
+    /// exist for it, and the private-repository fork settings govern instead.
+    PrivateRepository,
+}
+
+/// GitHub's 422 `errors` text for a private repository (measured live
+/// 2026-11-28 on a personally owned private repository).
+const PRIVATE_REPO_APPROVAL_ERROR: &str =
+    "Fork PR approval is not allowed for private repositories.";
+
+const CONTRIBUTOR_APPROVAL_OP: &str = "GET .../actions/permissions/fork-pr-contributor-approval";
+
+/// Pure over the contributor-approval response. Only the exact
+/// private-repository 422 maps to `PrivateRepository`; every other non-2xx
+/// stays a loud error, so a 404 or an unexpected 422 never passes invariant 5.
+pub fn parse_contributor_approval_response(
+    status: u16,
+    body_text: &str,
+) -> Result<ContributorApproval, Error> {
+    const OP: &str = CONTRIBUTOR_APPROVAL_OP;
+    let body = serde_json::from_str::<serde_json::Value>(body_text).ok();
+    if status == 422
+        && body
+            .as_ref()
+            .and_then(|b| b.get("errors"))
+            .and_then(|e| e.as_str())
+            == Some(PRIVATE_REPO_APPROVAL_ERROR)
+    {
+        return Ok(ContributorApproval::PrivateRepository);
+    }
+    if !(200..300).contains(&status) {
+        return Err(error_from_response(OP, status, body_text));
+    }
+    let value = body
+        .as_ref()
+        .and_then(|b| b.get("approval_policy"))
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| Error::GitHub {
+            op: OP,
+            status,
+            message: "response missing approval_policy".to_string(),
+        })?;
+    parse_approval_policy(value).map(ContributorApproval::Policy)
+}
+
+/// The two private-repository fork settings invariant 5 depends on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrivateForkPolicy {
+    pub run_workflows_from_fork_pull_requests: bool,
+    pub require_approval_for_fork_pr_workflows: bool,
+}
+
+/// Pure over `GET .../actions/permissions/fork-pr-workflows-private-repos`'s
+/// body. A missing or non-boolean field is a loud error, never a default.
+pub fn parse_private_fork_policy(body: &serde_json::Value) -> Result<PrivateForkPolicy, Error> {
+    let field = |name: &str| {
+        body.get(name)
+            .and_then(|v| v.as_bool())
+            .ok_or_else(|| Error::GitHub {
+                op: "parse fork-pr-workflows-private-repos",
+                status: 200,
+                message: format!("response missing boolean {name}"),
+            })
+    };
+    Ok(PrivateForkPolicy {
+        run_workflows_from_fork_pull_requests: field("run_workflows_from_fork_pull_requests")?,
+        require_approval_for_fork_pr_workflows: field("require_approval_for_fork_pr_workflows")?,
+    })
+}
+
+/// Invariant 5 for a private repository: fork pull-request workflows must
+/// either not run at all or wait for approval. No bypass parameter.
+pub fn preflight_private_fork_workflows(
+    repo: &RepoId,
+    policy: PrivateForkPolicy,
+) -> Result<(), Error> {
+    if policy.run_workflows_from_fork_pull_requests
+        && !policy.require_approval_for_fork_pr_workflows
+    {
+        return Err(Error::PrivateForkWorkflowsUnapproved {
+            repo: repo.to_string(),
+        });
+    }
+    Ok(())
+}
+
 pub struct Client {
     token: Token,
     base_url: String,
@@ -231,24 +346,7 @@ impl Client {
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
             let body_text = resp.body_mut().read_to_string().unwrap_or_default();
-            let message = serde_json::from_str::<serde_json::Value>(&body_text)
-                .ok()
-                .and_then(|v| {
-                    v.get("message")
-                        .and_then(|m| m.as_str())
-                        .map(str::to_string)
-                })
-                .unwrap_or(body_text);
-            let message = if status == 401 || status == 403 {
-                format!("token invalid or expired — rotate it ({message})")
-            } else {
-                message
-            };
-            return Err(Error::GitHub {
-                op,
-                status,
-                message,
-            });
+            return Err(error_from_response(op, status, &body_text));
         }
         resp.body_mut().read_json().map_err(|e| Error::GitHub {
             op,
@@ -309,8 +407,9 @@ impl Client {
     }
 
     /// GET /repos/{owner}/{repo}/actions/permissions/fork-pr-contributor-approval
-    pub fn fork_approval_policy(&self, repo: &RepoId) -> Result<ForkApprovalPolicy, Error> {
-        const OP: &str = "GET .../actions/permissions/fork-pr-contributor-approval";
+    /// — read raw, because a private repository answers 422 by design.
+    pub fn fork_approval_policy(&self, repo: &RepoId) -> Result<ContributorApproval, Error> {
+        const OP: &str = CONTRIBUTOR_APPROVAL_OP;
         let url = format!(
             "{}/repos/{}/{}/actions/permissions/fork-pr-contributor-approval",
             self.base_url,
@@ -325,16 +424,35 @@ impl Client {
             .http_status_as_error(false)
             .build()
             .call();
+        let mut resp = resp.map_err(|e| Error::GitHub {
+            op: OP,
+            status: 0,
+            message: e.to_string(),
+        })?;
+        let status = resp.status().as_u16();
+        let body_text = resp.body_mut().read_to_string().unwrap_or_default();
+        parse_contributor_approval_response(status, &body_text)
+    }
+
+    /// GET /repos/{owner}/{repo}/actions/permissions/fork-pr-workflows-private-repos
+    pub fn private_fork_policy(&self, repo: &RepoId) -> Result<PrivateForkPolicy, Error> {
+        const OP: &str = "GET .../actions/permissions/fork-pr-workflows-private-repos";
+        let url = format!(
+            "{}/repos/{}/{}/actions/permissions/fork-pr-workflows-private-repos",
+            self.base_url,
+            repo.owner(),
+            repo.name()
+        );
+        let resp = ureq::get(url)
+            .header("Authorization", format!("Bearer {}", self.token.as_str()))
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "burst")
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .call();
         let body = Self::read_ok_json(OP, resp)?;
-        let value = body
-            .get("approval_policy")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| Error::GitHub {
-                op: OP,
-                status: 200,
-                message: "response missing approval_policy".to_string(),
-            })?;
-        parse_approval_policy(value)
+        parse_private_fork_policy(&body)
     }
 
     /// Ids of workflow runs that could still hold queued jobs:
@@ -665,6 +783,7 @@ mod tests {
             | Error::ForkApprovalTooWeak { .. }
             | Error::NoDefaultSubnet { .. }
             | Error::PartialLaunch { .. }
+            | Error::PrivateForkWorkflowsUnapproved { .. }
             | Error::UserDataTooLarge { .. }) => panic!("expected Error::GitHub, got {other:?}"),
         }
     }
@@ -838,6 +957,7 @@ mod tests {
             | Error::ForkApprovalTooWeak { .. }
             | Error::NoDefaultSubnet { .. }
             | Error::PartialLaunch { .. }
+            | Error::PrivateForkWorkflowsUnapproved { .. }
             | Error::UserDataTooLarge { .. }) => panic!("expected Error::GitHub, got {other:?}"),
         }
     }
@@ -852,6 +972,103 @@ mod tests {
         assert!(
             preflight_fork_approval(&repo, ForkApprovalPolicy::FirstTimeContributorsNewToGitHub)
                 .is_err()
+        );
+    }
+
+    /// Body GitHub returned live (2026-11-28) for a private repository.
+    const MEASURED_PRIVATE_REPO_422: &str = r#"{"message":"Validation Failed","errors":"Fork PR approval is not allowed for private repositories.","documentation_url":"https://docs.github.com/rest/actions/permissions#get-fork-pr-contributor-approval-permissions-for-a-repository","status":"422"}"#;
+
+    /// Body GitHub returned live (2026-11-28) for the same repository's
+    /// private-repo fork settings.
+    const MEASURED_PRIVATE_FORK_SETTINGS: &str = r#"{"run_workflows_from_fork_pull_requests":false,"send_write_tokens_to_workflows":false,"send_secrets_and_variables":false,"require_approval_for_fork_pr_workflows":false}"#;
+
+    #[test]
+    fn contributor_approval_measured_private_repo_422_is_private_repository() {
+        assert_eq!(
+            parse_contributor_approval_response(422, MEASURED_PRIVATE_REPO_422).unwrap(),
+            ContributorApproval::PrivateRepository
+        );
+    }
+
+    #[test]
+    fn contributor_approval_other_422_is_a_loud_error_not_a_pass() {
+        let body =
+            r#"{"message":"Validation Failed","errors":"something else entirely","status":"422"}"#;
+        let err = parse_contributor_approval_response(422, body).unwrap_err();
+        assert!(
+            matches!(err, Error::GitHub { status: 422, .. }),
+            "only the private-repository 422 may pass: {err:?}"
+        );
+    }
+
+    #[test]
+    fn contributor_approval_404_and_401_stay_loud_errors() {
+        let not_found = r#"{"message":"Not Found","status":"404"}"#;
+        assert!(matches!(
+            parse_contributor_approval_response(404, not_found).unwrap_err(),
+            Error::GitHub { status: 404, .. }
+        ));
+        let msg = parse_contributor_approval_response(401, r#"{"message":"Bad credentials"}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains("rotate it"), "{msg}");
+    }
+
+    #[test]
+    fn contributor_approval_public_repo_200_parses_the_policy() {
+        assert_eq!(
+            parse_contributor_approval_response(
+                200,
+                r#"{"approval_policy":"first_time_contributors"}"#
+            )
+            .unwrap(),
+            ContributorApproval::Policy(ForkApprovalPolicy::FirstTimeContributors)
+        );
+        assert!(parse_contributor_approval_response(200, "{}").is_err());
+    }
+
+    #[test]
+    fn private_fork_policy_parses_measured_body_and_passes_preflight() {
+        let body: serde_json::Value = serde_json::from_str(MEASURED_PRIVATE_FORK_SETTINGS).unwrap();
+        let policy = parse_private_fork_policy(&body).unwrap();
+        assert_eq!(
+            policy,
+            PrivateForkPolicy {
+                run_workflows_from_fork_pull_requests: false,
+                require_approval_for_fork_pr_workflows: false,
+            }
+        );
+        let repo = RepoId::parse("octo/widgets").unwrap();
+        assert!(preflight_private_fork_workflows(&repo, policy).is_ok());
+    }
+
+    #[test]
+    fn private_fork_policy_missing_field_is_a_loud_error() {
+        let body = serde_json::json!({"run_workflows_from_fork_pull_requests": false});
+        let err = parse_private_fork_policy(&body).unwrap_err().to_string();
+        assert!(
+            err.contains("require_approval_for_fork_pr_workflows"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn preflight_private_refuses_only_unapproved_fork_workflows() {
+        let repo = RepoId::parse("octo/widgets").unwrap();
+        let p = |run, approve| PrivateForkPolicy {
+            run_workflows_from_fork_pull_requests: run,
+            require_approval_for_fork_pr_workflows: approve,
+        };
+        assert!(preflight_private_fork_workflows(&repo, p(false, false)).is_ok());
+        assert!(preflight_private_fork_workflows(&repo, p(false, true)).is_ok());
+        assert!(preflight_private_fork_workflows(&repo, p(true, true)).is_ok());
+        let msg = preflight_private_fork_workflows(&repo, p(true, false))
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains("octo/widgets"), "{msg}");
+        assert!(
+            msg.contains("Require approval for fork pull request workflows"),
+            "{msg}"
         );
     }
 
@@ -889,6 +1106,7 @@ mod tests {
                 | Error::BakeTimeout { .. }
                 | Error::NoDefaultSubnet { .. }
                 | Error::PartialLaunch { .. }
+                | Error::PrivateForkWorkflowsUnapproved { .. }
                 | Error::UserDataTooLarge { .. }) => {
                     panic!("expected Error::ForkApprovalTooWeak, got {other:?}")
                 }

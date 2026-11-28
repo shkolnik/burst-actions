@@ -64,6 +64,10 @@ pub enum Error {
     )]
     ForkApprovalTooWeak { repo: String, found: String },
     #[error(
+        "private repository {repo} runs workflows from fork pull requests without approval; burst refuses to launch runners — a fork can edit runs-on:, so labels are not a trust boundary. Fix: repo Settings → Actions → General → Fork pull request workflows → untick \"Run workflows from fork pull requests\", or tick \"Require approval for fork pull request workflows\""
+    )]
+    PrivateForkWorkflowsUnapproved { repo: String },
+    #[error(
         "default VPC {vpc_id} in {region} has no default subnet: create one with `aws ec2 create-default-subnet --availability-zone <az> --region {region}` (repeat per AZ as needed)"
     )]
     NoDefaultSubnet { region: String, vpc_id: String },
