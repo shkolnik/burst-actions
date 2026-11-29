@@ -41,6 +41,7 @@ burst_table! {
     volume_gb: u32,
     volume_iops: u32,
     volume_throughput_mbps: u32,
+    labels: Vec<String>,
 }
 
 /// The annotated template shipped with the tool, written by `burst init` and
@@ -67,6 +68,36 @@ pub struct Config {
     /// Monthly AWS Budgets cost alarm in USD (design §3 layer 5). Absent
     /// means no alarm is created — this is opt-in. Suggested value: $15.
     pub budget_alarm_usd: Option<u32>,
+    /// Labels every runner registers with, exactly as written.
+    pub labels: Vec<String>,
+}
+
+/// `generate-jitconfig` accepts 1 to 100 labels.
+const MAX_LABELS: usize = 100;
+
+fn check_labels(labels: Option<Vec<String>>) -> Result<Vec<String>, String> {
+    let Some(labels) = labels else {
+        return Ok(crate::github::default_labels());
+    };
+    if labels.is_empty() || labels.len() > MAX_LABELS {
+        return Err(format!(
+            "labels must list 1 to {MAX_LABELS} labels, got {}",
+            labels.len()
+        ));
+    }
+    for (i, l) in labels.iter().enumerate() {
+        if l.is_empty() || l.contains(',') || l.chars().any(char::is_whitespace) {
+            return Err(format!(
+                "labels entry {l:?} must be non-empty, with no comma or whitespace"
+            ));
+        }
+        if labels[..i].iter().any(|p| p.eq_ignore_ascii_case(l)) {
+            return Err(format!(
+                "labels lists {l:?} twice (GitHub labels ignore case)"
+            ));
+        }
+    }
+    Ok(labels)
 }
 
 pub fn load(dir: &Path, repo_flag: Option<&str>) -> Result<Config, Error> {
@@ -116,6 +147,7 @@ pub fn load(dir: &Path, repo_flag: Option<&str>) -> Result<Config, Error> {
         Some(0) => return Err(invalid("budget_alarm_usd must be at least 1".into())),
         other => other,
     };
+    let labels = check_labels(table.labels).map_err(invalid)?;
 
     Ok(Config {
         repo,
@@ -133,6 +165,7 @@ pub fn load(dir: &Path, repo_flag: Option<&str>) -> Result<Config, Error> {
             .map(|p| if p.is_relative() { dir.join(p) } else { p }),
         volume,
         budget_alarm_usd,
+        labels,
     })
 }
 
@@ -285,6 +318,48 @@ mod tests {
         let d = dir_with("[burst]\nrepo = \"a/b\"\ninstance_typo = \"x\"\n");
         let e = load(d.path(), None).unwrap_err().to_string();
         assert!(e.contains("instance_typo"), "{e}");
+    }
+
+    #[test]
+    fn labels_default_to_the_burst_routing_pair() {
+        let d = dir_with("[burst]\nrepo = \"a/b\"\n");
+        assert_eq!(
+            load(d.path(), None).unwrap().labels,
+            ["self-hosted", "burst"]
+        );
+    }
+
+    #[test]
+    fn labels_load_verbatim() {
+        let d =
+            dir_with("[burst]\nrepo = \"a/b\"\nlabels = [\"self-hosted\", \"Linux\", \"X64\"]\n");
+        assert_eq!(
+            load(d.path(), None).unwrap().labels,
+            ["self-hosted", "Linux", "X64"]
+        );
+    }
+
+    /// Each refusal names the key: an empty list registers a runner no job
+    /// can reach; a comma or space cannot be a label; a case-insensitive
+    /// duplicate is the same label twice to GitHub.
+    #[test]
+    fn invalid_labels_are_config_errors() {
+        let many = (0..101)
+            .map(|i| format!("\"l{i}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        for bad in [
+            "[]".to_string(),
+            "[\"\"]".to_string(),
+            "[\"self-hosted, Linux\"]".to_string(),
+            "[\"a b\"]".to_string(),
+            "[\"linux\", \"Linux\"]".to_string(),
+            format!("[{many}]"),
+        ] {
+            let d = dir_with(&format!("[burst]\nrepo = \"a/b\"\nlabels = {bad}\n"));
+            let e = load(d.path(), None).expect_err(&bad).to_string();
+            assert!(e.contains("labels"), "{bad}: {e}");
+        }
     }
 
     #[test]

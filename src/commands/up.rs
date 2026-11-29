@@ -287,13 +287,23 @@ pub fn run(config: &Config, args: &UpArgs) -> Result<(), Error> {
     }
 
     // 5. Preflight (invariant 5) — nothing has launched yet.
-    let policy = p.client.fork_approval_policy(&config.repo)?;
-    github::preflight_fork_approval(&config.repo, policy)?;
+    match p.client.fork_approval_policy(&config.repo)? {
+        github::ContributorApproval::Policy(policy) => {
+            github::preflight_fork_approval(&config.repo, policy)?;
+        }
+        github::ContributorApproval::PrivateRepository => {
+            let policy = p.client.private_fork_policy(&config.repo)?;
+            github::preflight_private_fork_workflows(&config.repo, policy)?;
+        }
+    }
 
     // 6. Size.
     let auto_count = args
         .auto
-        .then(|| p.client.queued_burst_job_count(&config.repo))
+        .then(|| {
+            p.client
+                .queued_burst_job_count(&config.repo, &config.labels)
+        })
         .transpose()?;
     let requested = fleet_size(args.n, auto_count, config.max_fleet);
     if requested == 0 && manifest.instances.is_empty() {
@@ -321,7 +331,8 @@ pub fn run(config: &Config, args: &UpArgs) -> Result<(), Error> {
         let expires = Utc::now() + ChronoDuration::hours(i64::from(config.ttl_hours));
         let client = &p.client;
         let repo = &config.repo;
-        let mut mint = |name: &str| client.mint_jit_config(repo, name);
+        let labels = &config.labels;
+        let mut mint = |name: &str| client.mint_jit_config(repo, name, labels);
         launch_fleet(
             &mut p.cloud,
             &state,

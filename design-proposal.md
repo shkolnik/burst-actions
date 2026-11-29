@@ -80,7 +80,9 @@ TOML block for instance type, timeouts, max fleet, region — all with working d
    a single-use JIT config; its instance profile is scoped to (eventually) one S3 prefix.
 5. **Untrusted code never reaches a runner.** Labels route jobs but are not a trust boundary — a
    fork can edit `runs-on:`. The repo's Actions setting must require approval for outside
-   collaborators' workflows; `burst up` hard-errors if it's weaker.
+   collaborators' workflows; `burst up` hard-errors if it's weaker. A private repository has no
+   such setting (GitHub answers it with a 422); there, fork pull-request workflows must be off or
+   require approval, and `burst up` hard-errors otherwise.
 
 ### Registration: JIT + ephemeral, one VM per job
 
@@ -104,7 +106,7 @@ burst up N:
   take repo lock; read/adopt statefile   # concurrency — see below
   ensure_substrate()              # get-or-create roles / SG / alarm (idempotent)
   sweep()                         # reap anything expired — rent paid on entry
-  check fork-approval setting     # invariant 5
+  check fork-approval setting     # invariant 5 (private repo: fork-workflow settings)
   ensure AMI (image-cache key)    # hit → proceed; miss → bake inline
   mint N JIT configs
   RunInstances × N                # tags in TagSpecifications (no untagged window),
@@ -227,7 +229,7 @@ anyway; browser benchmarks fight over displays, ports, and CPU when co-tenanted;
 instances launch more reliably than one rare 64-vCPU one; one failure costs 1/N.
 
 With one job per VM, N is the number of queued jobs: `burst up --auto` counts queued
-burst-labeled jobs (capped at `max_fleet`, default 12) — the primary UX; `burst up N` covers
+jobs a fleet runner's labels can take (capped at `max_fleet`, default 12) — the primary UX; `burst up N` covers
 launching ahead of a push. No mid-flight rescaling: grow by running `up` again; shrink is
 automatic. Under-provisioning is benign — leftover jobs fall to the home runner or a second `up`.
 `burst up` checks the account's on-demand (or spot) vCPU quota and warns when it caps the fleet
@@ -239,12 +241,18 @@ parametric sweeps where a lost shard is cheap to re-run.
 
 ### Routing and coexistence with the home runner
 
-Burst-eligible jobs declare `runs-on: [self-hosted, burst]`. The home runner carries
-`[self-hosted, linux, x64, home, burst]` — it also accepts burst work, so a stray benchmark job
-never strands when no fleet is up (and because a registered runner with the `burst` label always
-exists, GitHub queues such jobs rather than failing them for want of a matching runner). Everyday
-CI targets `home`, which fleet VMs don't carry, so the fleet never steals the fast path. Labels
-only; runner groups are org-scoped and add nothing here.
+Jobs route themselves by label (decision 13). A runner registers with `burst.toml`'s `labels`,
+exactly as written; the default `["self-hosted", "burst"]` serves jobs that declare
+`runs-on: [self-hosted, burst]`, and a home runner that also carries `burst` keeps such a job from
+stranding when no fleet is up. A consumer may instead give fleet runners the labels of its own
+persistent runners (for example `["self-hosted", "Linux", "X64"]`): a job asking only for those
+runs on whichever runner takes it first, so the fleet and the home runners share one pool and
+jobs must not depend on which host they get. `--auto` counts every queued job a fleet runner
+could take; with shared labels that includes jobs a home runner may take first, and a VM that
+loses the race idles out and powers off — bounded, deliberate over-provisioning. Under the
+default labels the same holds for a job asking for `self-hosted` alone. Runners stay
+single-use either way (invariant 4, decision 2). Labels only; runner groups are org-scoped and
+add nothing here.
 
 ### Security
 
@@ -320,13 +328,22 @@ All 2026-08-08, James:
     project/repo `burst-actions`; tags `burst-actions=1` / `burst-actions-repo` /
     `burst-actions-expires`; AWS resource names `burst-actions-*`. The binary/crate stays
     `burst` (typed constantly; the long form earns nothing at a shell prompt), as does the
-    `burst` routing label in `runs-on`.
+    `burst` routing label in `runs-on`. (Since decision 13, `burst` is the default label, no
+    longer a requirement.)
 12. **Watch is local-manifest scoped** (2026-08-09, James): the watcher counts only instances
     named in its own statefile, and GitHub registration tidy acts only on runner names this
     manifest minted (recorded per instance; adopted instances carry no name and are never
     tidied). This also dissolves the API ambiguity between a concurrent invocation's
     still-booting JIT runner and a never-connected corpse — an unminted registration is simply
     never ours to judge.
+13. **Runner labels are configurable; jobs do their own routing** (2026-11-28, James): "I think
+    this is simpler and lets the jobs do their own routing. It also encourages us to keep the
+    jobs more host agnostic." and "the tags on the workers should be configurable through Burst.
+    It shouldn't be hard-coded." Runners stay single-use (invariant 4 and decision 2 unchanged);
+    the labels a runner registers with are set by `labels` in `burst.toml`; a consumer may give
+    them the labels of its own persistent runners so jobs route themselves; `burst` remains the
+    default label, no longer a requirement. Supersedes the earlier routing rule that fleet VMs
+    never carry the home runners' labels. Considered and declined for now: a long-lived pool.
 
 ## 7. Rollout
 

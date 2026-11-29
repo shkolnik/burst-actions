@@ -85,6 +85,13 @@ repo = "owner/repo"
 # Runner CPU architecture: "x86_64" or "arm64".
 #arch = "x86_64"
 
+# Labels every runner registers with, sent to GitHub exactly as written:
+# burst adds no OS or architecture label of its own. A job reaches a runner
+# only if the runner carries every label in its `runs-on`, and `burst up
+# --auto` counts exactly those queued jobs. To serve the jobs your home
+# runners take, list their labels, e.g. ["self-hosted", "Linux", "X64"].
+#labels = ["self-hosted", "burst"]
+
 # ---- disk -------------------------------------------------------------------
 # The VM has one gp3 root volume; the job workspace and the container data root
 # both live on it. The runner-contract link above documents the guarantee and
