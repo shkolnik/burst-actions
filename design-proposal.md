@@ -249,7 +249,8 @@ persistent runners (for example `["self-hosted", "Linux", "X64"]`): a job asking
 runs on whichever runner takes it first, so the fleet and the home runners share one pool and
 jobs must not depend on which host they get. `--auto` counts every queued job a fleet runner
 could take; with shared labels that includes jobs a home runner may take first, and a VM that
-loses the race idles out and powers off — bounded, deliberate over-provisioning. Runners stay
+loses the race idles out and powers off — bounded, deliberate over-provisioning. Under the
+default labels the same holds for a job asking for `self-hosted` alone. Runners stay
 single-use either way (invariant 4, decision 2). Labels only; runner groups are org-scoped and
 add nothing here.
 

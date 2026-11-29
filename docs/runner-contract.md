@@ -20,6 +20,8 @@ jobs that ask only for those; such a job runs on whichever runner takes it first
 **Shared labels over-provision.** `burst up --auto` counts every queued job a burst runner could
 take, including jobs another runner with the same labels may take first. A burst instance that
 loses that race gets no job, idles until `idle_timeout_min`, and powers off: bounded cost, but real.
+This applies under the default labels too: a job with `runs-on: self-hosted` alone is counted, and
+any other self-hosted runner can take it.
 
 `burst init` prints a `runs-on` line for the default labels only; with custom `labels`, a job's
 `runs-on` must name a subset of them.

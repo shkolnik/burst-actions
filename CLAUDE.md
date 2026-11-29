@@ -54,7 +54,7 @@ What a consuming repo can rely on from a runner — disk contract, timeout seman
 `provision` key — is `docs/runner-contract.md`; keep it true when behaviour changes.
 
 Flow: `burst bake` (builds the AMI once, cached after) → `burst up --auto` (sizes the fleet from
-queued burst-labeled jobs; `burst up N` for a fixed count) → `burst status` to watch → fleet
+the queued jobs the runners' labels can take; `burst up N` for a fixed count) → `burst status` to watch → fleet
 self-terminates on completion → `burst sweep` reaps anything left over. `burst down` tears down
 the live fleet early.
 

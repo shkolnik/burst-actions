@@ -5,10 +5,7 @@ use std::process::ExitCode;
 #[command(
     name = "burst",
     version,
-    about = "Ephemeral cloud VMs as GitHub Actions runners",
-    long_about = "Ephemeral cloud VMs as GitHub Actions runners.\n\n                  Launches EC2 instances that each run exactly one queued job and terminate. \
-                  Needs AWS credentials from the usual chain (env vars, profile, SSO) and a \
-                  GitHub PAT; jobs reach these runners with `runs-on: [self-hosted, burst]`."
+    about = "Ephemeral cloud VMs as GitHub Actions runners"
 )]
 struct Cli {
     /// Target GitHub repository as owner/repo (overrides burst.toml)
@@ -26,7 +23,7 @@ enum Cmd {
         /// Number of VMs to launch
         #[arg(group = "count_source")]
         n: Option<u32>,
-        /// Size the fleet from queued jobs labeled `burst`
+        /// Size the fleet from the queued jobs these runners' labels can take
         #[arg(long, group = "count_source")]
         auto: bool,
         /// Use spot instances
@@ -72,8 +69,8 @@ fn main() -> ExitCode {
     let mut command = Cli::command().long_about(format!(
         "Ephemeral cloud VMs as GitHub Actions runners.\n\n\
          Launches EC2 instances that each run exactly one queued job and terminate. Needs AWS \
-         credentials from the usual chain (env vars, profile, SSO) and a GitHub PAT. Jobs reach \
-         these runners with `{}` in the workflow.",
+         credentials from the usual chain (env vars, profile, SSO) and a GitHub PAT. With the \
+         default labels, jobs reach these runners with `{}` in the workflow.",
         burst::github::RUNS_ON
     ));
     if let Some(setup) = cwd.as_ref().ok().and_then(|d| burst::setup::probe(d)) {
