@@ -119,12 +119,16 @@ pub const RUNNER_LABEL: &str = "burst";
 /// The line a consuming workflow needs, quoted verbatim by `burst init`.
 pub const RUNS_ON: &str = "runs-on: [self-hosted, burst]";
 
+/// The labels a runner registers with when `burst.toml` sets no `labels`.
+/// `generate-jitconfig` registers exactly the labels it is given.
+pub const DEFAULT_LABELS: &[&str] = &["self-hosted", RUNNER_LABEL];
+
 /// Body for `POST .../actions/runners/generate-jitconfig`.
-pub fn jit_request_body(runner_name: &str) -> serde_json::Value {
+pub fn jit_request_body(runner_name: &str, labels: &[String]) -> serde_json::Value {
     serde_json::json!({
         "name": runner_name,
         "runner_group_id": 1,
-        "labels": ["self-hosted", RUNNER_LABEL],
+        "labels": labels,
         "work_folder": "_work",
     })
 }
@@ -156,18 +160,21 @@ pub fn parse_approval_policy(s: &str) -> Result<ForkApprovalPolicy, Error> {
     }
 }
 
-/// Count jobs in a run's jobs payload that are queued AND labeled for burst
-/// (labels contain "burst"). Pure over the API's JSON shape.
-pub fn count_queued_burst_jobs(jobs_response: &serde_json::Value) -> u32 {
+/// Count jobs in a run's jobs payload that are queued AND that a runner
+/// carrying `runner_labels` could take: every label the job asks for is one
+/// of the runner's, compared case-insensitively as GitHub does. Pure over the
+/// API's JSON shape.
+pub fn count_queued_burst_jobs(jobs_response: &serde_json::Value, runner_labels: &[String]) -> u32 {
+    let runner_has = |l: &str| runner_labels.iter().any(|r| r.eq_ignore_ascii_case(l));
     jobs_response["jobs"]
         .as_array()
         .map(|jobs| {
             jobs.iter()
                 .filter(|j| j["status"].as_str() == Some("queued"))
                 .filter(|j| {
-                    j["labels"]
-                        .as_array()
-                        .is_some_and(|ls| ls.iter().any(|l| l.as_str() == Some(RUNNER_LABEL)))
+                    j["labels"].as_array().is_some_and(|ls| {
+                        !ls.is_empty() && ls.iter().all(|l| l.as_str().is_some_and(runner_has))
+                    })
                 })
                 .count() as u32
         })
@@ -378,7 +385,12 @@ impl Client {
         Ok(strip_release_tag(tag))
     }
 
-    pub fn mint_jit_config(&self, repo: &RepoId, runner_name: &str) -> Result<String, Error> {
+    pub fn mint_jit_config(
+        &self,
+        repo: &RepoId,
+        runner_name: &str,
+        labels: &[String],
+    ) -> Result<String, Error> {
         const OP: &str = "POST .../actions/runners/generate-jitconfig";
         let url = format!(
             "{}/repos/{}/{}/actions/runners/generate-jitconfig",
@@ -386,7 +398,7 @@ impl Client {
             repo.owner(),
             repo.name()
         );
-        let body = jit_request_body(runner_name);
+        let body = jit_request_body(runner_name, labels);
         let resp = ureq::post(url)
             .header("Authorization", format!("Bearer {}", self.token.as_str()))
             .header("X-GitHub-Api-Version", "2022-11-28")
@@ -514,7 +526,7 @@ impl Client {
     /// The --auto fleet-size input: sum of count_queued_burst_jobs over
     /// GET /repos/{o}/{r}/actions/runs/{id}/jobs?per_page=100 for each
     /// queued run — one call per run, by API design.
-    pub fn queued_burst_job_count(&self, repo: &RepoId) -> Result<u32, Error> {
+    pub fn queued_burst_job_count(&self, repo: &RepoId, labels: &[String]) -> Result<u32, Error> {
         const OP: &str = "GET .../actions/runs/{id}/jobs";
         let mut total = 0;
         for run_id in self.queued_run_ids(repo)? {
@@ -534,7 +546,7 @@ impl Client {
                 .build()
                 .call();
             let body = Self::read_ok_json(OP, resp)?;
-            total += count_queued_burst_jobs(&body);
+            total += count_queued_burst_jobs(&body, labels);
         }
         Ok(total)
     }
@@ -788,6 +800,14 @@ mod tests {
         }
     }
 
+    fn default_labels() -> Vec<String> {
+        DEFAULT_LABELS.iter().map(|l| l.to_string()).collect()
+    }
+
+    fn labels(ls: &[&str]) -> Vec<String> {
+        ls.iter().map(|l| l.to_string()).collect()
+    }
+
     #[test]
     fn count_queued_burst_jobs_counts_queued_job_labeled_burst() {
         let jobs = serde_json::json!({
@@ -795,7 +815,7 @@ mod tests {
                 {"status": "queued", "labels": ["self-hosted", "burst"]}
             ]
         });
-        assert_eq!(count_queued_burst_jobs(&jobs), 1);
+        assert_eq!(count_queued_burst_jobs(&jobs, &default_labels()), 1);
     }
 
     #[test]
@@ -805,7 +825,7 @@ mod tests {
                 {"status": "in_progress", "labels": ["self-hosted", "burst"]}
             ]
         });
-        assert_eq!(count_queued_burst_jobs(&jobs), 0);
+        assert_eq!(count_queued_burst_jobs(&jobs, &default_labels()), 0);
     }
 
     #[test]
@@ -815,19 +835,50 @@ mod tests {
                 {"status": "queued", "labels": ["self-hosted", "home"]}
             ]
         });
-        assert_eq!(count_queued_burst_jobs(&jobs), 0);
+        assert_eq!(count_queued_burst_jobs(&jobs, &default_labels()), 0);
     }
 
     #[test]
     fn count_queued_burst_jobs_zero_on_missing_jobs_array() {
         let jobs = serde_json::json!({});
-        assert_eq!(count_queued_burst_jobs(&jobs), 0);
+        assert_eq!(count_queued_burst_jobs(&jobs, &default_labels()), 0);
     }
 
     #[test]
     fn count_queued_burst_jobs_zero_on_empty_jobs_array() {
         let jobs = serde_json::json!({"jobs": []});
-        assert_eq!(count_queued_burst_jobs(&jobs), 0);
+        assert_eq!(count_queued_burst_jobs(&jobs, &default_labels()), 0);
+    }
+
+    /// A runner takes a job only when it carries every label the job asks
+    /// for, so a job asking for one label more than the runner has is not
+    /// demand for that runner — counting it would launch a VM that idles out.
+    #[test]
+    fn count_queued_burst_jobs_needs_every_job_label_on_the_runner() {
+        let jobs = serde_json::json!({
+            "jobs": [
+                {"status": "queued", "labels": ["self-hosted", "burst", "gpu"]},
+                {"status": "queued", "labels": ["burst"]}
+            ]
+        });
+        assert_eq!(count_queued_burst_jobs(&jobs, &default_labels()), 1);
+    }
+
+    /// Configured home-runner labels: the jobs the home runners serve are the
+    /// demand, matched without regard to case (GitHub's label matching is
+    /// case-insensitive, and workflows write `linux` and `Linux` alike).
+    #[test]
+    fn count_queued_burst_jobs_matches_configured_labels_case_insensitively() {
+        let jobs = serde_json::json!({
+            "jobs": [
+                {"status": "queued", "labels": ["self-hosted", "linux", "x64"]},
+                {"status": "queued", "labels": ["self-hosted", "Linux", "X64"]},
+                {"status": "queued", "labels": ["self-hosted", "burst"]},
+                {"status": "queued", "labels": []}
+            ]
+        });
+        let home = labels(&["self-hosted", "Linux", "X64"]);
+        assert_eq!(count_queued_burst_jobs(&jobs, &home), 2);
     }
 
     /// Regression for the G5/G9 live finding (2026-08-09): a run whose
@@ -848,7 +899,7 @@ mod tests {
 
     #[test]
     fn jit_request_body_has_exact_shape() {
-        let body = jit_request_body("burst-runner-abc");
+        let body = jit_request_body("burst-runner-abc", &default_labels());
         let obj = body.as_object().unwrap();
         assert_eq!(obj.len(), 4, "body must have exactly four keys: {body}");
         assert_eq!(obj["name"], "burst-runner-abc");
@@ -865,6 +916,18 @@ mod tests {
                 .any(|l| l.as_str() == Some(RUNNER_LABEL))
         );
         assert_eq!(obj["work_folder"], "_work");
+    }
+
+    /// Configured labels are minted exactly as written, in order: nothing
+    /// added (no `burst`, no OS/arch), nothing dropped.
+    #[test]
+    fn jit_request_body_carries_configured_labels_verbatim() {
+        let home = labels(&["self-hosted", "Linux", "X64"]);
+        let body = jit_request_body("burst-0000abcd", &home);
+        assert_eq!(
+            body["labels"],
+            serde_json::json!(["self-hosted", "Linux", "X64"])
+        );
     }
 
     #[test]

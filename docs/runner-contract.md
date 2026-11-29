@@ -9,6 +9,14 @@ One VM per job, one job per VM. The VM is launched from a prebaked AMI, register
 single-use JIT config, runs **exactly one job**, and terminates itself. Nothing is shared between
 jobs and nothing survives them: no layer cache, no dataset cache, no workspace.
 
+## Labels
+
+A runner registers with `burst.toml`'s `labels`, default `["self-hosted", "burst"]`, sent to GitHub
+exactly as written: burst adds no OS or architecture label. A job reaches it only when the runner
+carries every label in the job's `runs-on`. Listing the home runners' labels (for example
+`["self-hosted", "Linux", "X64"]`) puts burst runners in the same pool as the home runners for
+jobs that ask only for those; such a job runs on whichever runner takes it first.
+
 ## Disk
 
 **One volume.** The VM has a single gp3 root volume. The runner workspace and the container data

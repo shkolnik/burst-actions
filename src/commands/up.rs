@@ -300,7 +300,10 @@ pub fn run(config: &Config, args: &UpArgs) -> Result<(), Error> {
     // 6. Size.
     let auto_count = args
         .auto
-        .then(|| p.client.queued_burst_job_count(&config.repo))
+        .then(|| {
+            p.client
+                .queued_burst_job_count(&config.repo, &config.labels)
+        })
         .transpose()?;
     let requested = fleet_size(args.n, auto_count, config.max_fleet);
     if requested == 0 && manifest.instances.is_empty() {
@@ -328,7 +331,8 @@ pub fn run(config: &Config, args: &UpArgs) -> Result<(), Error> {
         let expires = Utc::now() + ChronoDuration::hours(i64::from(config.ttl_hours));
         let client = &p.client;
         let repo = &config.repo;
-        let mut mint = |name: &str| client.mint_jit_config(repo, name);
+        let labels = &config.labels;
+        let mut mint = |name: &str| client.mint_jit_config(repo, name, labels);
         launch_fleet(
             &mut p.cloud,
             &state,
