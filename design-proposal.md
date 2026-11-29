@@ -80,7 +80,9 @@ TOML block for instance type, timeouts, max fleet, region — all with working d
    a single-use JIT config; its instance profile is scoped to (eventually) one S3 prefix.
 5. **Untrusted code never reaches a runner.** Labels route jobs but are not a trust boundary — a
    fork can edit `runs-on:`. The repo's Actions setting must require approval for outside
-   collaborators' workflows; `burst up` hard-errors if it's weaker.
+   collaborators' workflows; `burst up` hard-errors if it's weaker. A private repository has no
+   such setting (GitHub answers it with a 422); there, fork pull-request workflows must be off or
+   require approval, and `burst up` hard-errors otherwise.
 
 ### Registration: JIT + ephemeral, one VM per job
 
@@ -104,7 +106,7 @@ burst up N:
   take repo lock; read/adopt statefile   # concurrency — see below
   ensure_substrate()              # get-or-create roles / SG / alarm (idempotent)
   sweep()                         # reap anything expired — rent paid on entry
-  check fork-approval setting     # invariant 5
+  check fork-approval setting     # invariant 5 (private repo: fork-workflow settings)
   ensure AMI (image-cache key)    # hit → proceed; miss → bake inline
   mint N JIT configs
   RunInstances × N                # tags in TagSpecifications (no untagged window),
