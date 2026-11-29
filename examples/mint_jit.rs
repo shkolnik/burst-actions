@@ -5,9 +5,6 @@ fn main() {
     let repo = burst::schema::RepoId::parse(&args.next().expect("owner/repo")).unwrap();
     let name = args.next().expect("runner-name");
     let client = burst::github::Client::new(burst::github::token_from_env().unwrap());
-    let labels: Vec<String> = burst::github::DEFAULT_LABELS
-        .iter()
-        .map(|l| l.to_string())
-        .collect();
+    let labels = burst::github::default_labels();
     println!("{}", client.mint_jit_config(&repo, &name, &labels).unwrap());
 }

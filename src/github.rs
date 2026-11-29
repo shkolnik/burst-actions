@@ -123,6 +123,11 @@ pub const RUNS_ON: &str = "runs-on: [self-hosted, burst]";
 /// `generate-jitconfig` registers exactly the labels it is given.
 pub const DEFAULT_LABELS: &[&str] = &["self-hosted", RUNNER_LABEL];
 
+/// `DEFAULT_LABELS` as the owned list `Config::labels` holds.
+pub fn default_labels() -> Vec<String> {
+    DEFAULT_LABELS.iter().map(|l| l.to_string()).collect()
+}
+
 /// Body for `POST .../actions/runners/generate-jitconfig`.
 pub fn jit_request_body(runner_name: &str, labels: &[String]) -> serde_json::Value {
     serde_json::json!({
@@ -800,10 +805,6 @@ mod tests {
         }
     }
 
-    fn default_labels() -> Vec<String> {
-        DEFAULT_LABELS.iter().map(|l| l.to_string()).collect()
-    }
-
     fn labels(ls: &[&str]) -> Vec<String> {
         ls.iter().map(|l| l.to_string()).collect()
     }
@@ -922,7 +923,7 @@ mod tests {
         assert_eq!(obj["labels"], serde_json::json!(["self-hosted", "burst"]));
         // The label a user must type in their workflow is the label we mint:
         // RUNS_ON is what `burst init` and the config template quote.
-        assert!(RUNS_ON.contains(RUNNER_LABEL), "{RUNS_ON}");
+        assert_eq!(RUNS_ON, format!("runs-on: [{}]", DEFAULT_LABELS.join(", ")));
         assert!(
             obj["labels"]
                 .as_array()

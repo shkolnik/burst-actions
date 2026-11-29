@@ -452,7 +452,7 @@ mod tests {
             provision: None,
             volume: crate::schema::VolumeSpec::default(),
             budget_alarm_usd: None,
-            labels: vec!["self-hosted".into(), "burst".into()],
+            labels: crate::github::default_labels(),
         };
         let result = run_locked(&state, &config);
         assert!(matches!(result, Err(Error::LockHeld { .. })), "{result:?}");

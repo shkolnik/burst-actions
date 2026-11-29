@@ -77,10 +77,7 @@ const MAX_LABELS: usize = 100;
 
 fn check_labels(labels: Option<Vec<String>>) -> Result<Vec<String>, String> {
     let Some(labels) = labels else {
-        return Ok(crate::github::DEFAULT_LABELS
-            .iter()
-            .map(|l| l.to_string())
-            .collect());
+        return Ok(crate::github::default_labels());
     };
     if labels.is_empty() || labels.len() > MAX_LABELS {
         return Err(format!(
