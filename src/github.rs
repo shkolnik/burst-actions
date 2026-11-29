@@ -864,6 +864,21 @@ mod tests {
         assert_eq!(count_queued_burst_jobs(&jobs, &default_labels()), 1);
     }
 
+    /// A job asking for a subset of the runner's labels can be routed to it,
+    /// so it is demand even without naming `burst`: under the default labels
+    /// `runs-on: self-hosted` alone is counted.
+    #[test]
+    fn count_queued_burst_jobs_counts_a_job_asking_for_a_subset_of_the_labels() {
+        let jobs = serde_json::json!({
+            "jobs": [
+                {"status": "queued", "labels": ["self-hosted"]},
+                {"status": "queued", "labels": ["burst"]},
+                {"status": "queued", "labels": ["SELF-HOSTED"]}
+            ]
+        });
+        assert_eq!(count_queued_burst_jobs(&jobs, &default_labels()), 3);
+    }
+
     /// Configured home-runner labels: the jobs the home runners serve are the
     /// demand, matched without regard to case (GitHub's label matching is
     /// case-insensitive, and workflows write `linux` and `Linux` alike).
