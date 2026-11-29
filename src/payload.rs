@@ -112,6 +112,26 @@ pub fn wrap_provision_for_bake(provisioning_script: &str) -> Result<String, Erro
     ))
 }
 
+/// EC2's user-data cap, on the raw bytes: the SDK base64-encodes them after
+/// this limit applies, so the budget is 16384 bytes of script, not of blob.
+pub const EC2_USER_DATA_MAX: usize = 16384;
+
+/// Refuse a `provision` script that cannot launch, at the point the sizes are
+/// first known.
+pub fn check_bake_user_data_fits(rendered: &str, custom_bytes: usize) -> Result<(), Error> {
+    let total = wrap_provision_for_bake(rendered)?.len();
+    if total <= EC2_USER_DATA_MAX {
+        return Ok(());
+    }
+    Err(Error::UserDataTooLarge {
+        total,
+        limit: EC2_USER_DATA_MAX,
+        burst_bytes: total - custom_bytes,
+        custom_bytes,
+        over: total - EC2_USER_DATA_MAX,
+    })
+}
+
 /// Per-VM launch user-data: writes the launch env (idle/TTL timeouts) and
 /// the single-use JIT config, then starts the runner unit. The
 /// bootstrap-deadline and TTL timers are enabled at bake time and arm on
@@ -359,5 +379,88 @@ mod tests {
         // already proves independence; pin the runtime side too: the script
         // sources the launch env rather than embedding a value.
         assert!(rendered.contains("/etc/burst/launch.env"), "{key:?}");
+    }
+
+    #[test]
+    fn bake_user_data_over_the_cap_is_refused_with_the_numbers() {
+        let custom = "#\n".repeat(4000); // 8000 bytes, over the ~7 KB headroom
+        let rendered = render_provision("2.320.0", Some(custom.as_str())).unwrap();
+        let err = check_bake_user_data_fits(&rendered, custom.len())
+            .expect_err("an 8 KB custom provision script cannot fit");
+
+        // The message tells the user how many bytes to trim, so the fields
+        // are pinned by identity rather than by substring: swapping any two
+        // of them still spells plausible English.
+        let Error::UserDataTooLarge {
+            total,
+            limit,
+            burst_bytes,
+            custom_bytes,
+            over,
+        } = &err
+        else {
+            panic!("expected Error::UserDataTooLarge, got {err:?}")
+        };
+        assert_eq!(*limit, EC2_USER_DATA_MAX);
+        assert_eq!(*custom_bytes, custom.len());
+        assert_eq!(
+            *burst_bytes + *custom_bytes,
+            *total,
+            "burst_bytes is the remainder"
+        );
+        assert_eq!(
+            *total - *over,
+            EC2_USER_DATA_MAX,
+            "trimming exactly `over` bytes must land on the limit"
+        );
+
+        // The fields are only useful if they reach the user: the rendered
+        // message must carry every one of them, so dropping a placeholder
+        // from the #[error] format fails here rather than in a support thread.
+        let msg = err.to_string();
+        for n in [*total, *limit, *burst_bytes, *custom_bytes, *over] {
+            assert!(msg.contains(&n.to_string()), "{n} missing from: {msg}");
+        }
+    }
+
+    #[test]
+    fn a_custom_script_that_fits_is_accepted() {
+        let custom = "#\n".repeat(100);
+        let rendered = render_provision("2.320.0", Some(custom.as_str())).unwrap();
+        check_bake_user_data_fits(&rendered, custom.len()).unwrap();
+    }
+
+    /// burst's own payload must leave real room for a user's provision
+    /// script. If this fails, burst grew — that is the bug, not the test.
+    #[test]
+    fn burst_leaves_at_least_4kb_of_user_data_for_the_custom_script() {
+        let rendered = render_provision("2.320.0", None).unwrap();
+        let ours = wrap_provision_for_bake(&rendered).unwrap().len();
+        let headroom = EC2_USER_DATA_MAX.saturating_sub(ours);
+        assert!(
+            headroom >= 4096,
+            "burst's bake payload is {ours} bytes, leaving only {headroom} for the custom provision script"
+        );
+    }
+
+    /// The number three docs quote. Pinned here so burst's payload cannot
+    /// grow past it silently: if this fails, either shrink the payload or
+    /// update runner-contract.md, config.example.toml and README.md together.
+    #[test]
+    fn the_documented_provision_budget_is_the_real_one() {
+        const DOCUMENTED: usize = 6931;
+        let fits = |n: usize| {
+            let c = "x".repeat(n);
+            check_bake_user_data_fits(&render_provision("2.320.0", Some(c.as_str())).unwrap(), n)
+                .is_ok()
+        };
+        assert!(
+            fits(DOCUMENTED),
+            "a {DOCUMENTED}-byte provision script must fit"
+        );
+        assert!(
+            !fits(DOCUMENTED + 1),
+            "{DOCUMENTED} must be the largest that fits"
+        );
     }
 }

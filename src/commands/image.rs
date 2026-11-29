@@ -8,7 +8,7 @@ use crate::cloud::aws::{AwsCloud, AwsContext};
 use crate::config::Config;
 use crate::error::Error;
 use crate::github;
-use crate::payload::render_provision;
+use crate::payload::{check_bake_user_data_fits, render_provision};
 use crate::schema::{ImageKeyInputs, image_key};
 
 /// Everything up/bake share before any fleet decision: GitHub client +
@@ -29,6 +29,24 @@ pub fn prepare(config: &Config) -> Result<Prepared, Error> {
     let client = github::Client::new(token);
     let agent_version = client.runner_agent_version()?;
 
+    // Custom provision script (burst.toml `provision`): read every run, even
+    // on the cache-hit path — its bytes are an image-key input, so an edit
+    // must miss the cache and rebake rather than reuse a stale AMI.
+    let custom = match &config.provision {
+        Some(path) => Some(
+            std::fs::read_to_string(path).map_err(|source| Error::ConfigRead {
+                path: path.clone(),
+                source,
+            })?,
+        ),
+        None => None,
+    };
+    let rendered = render_provision(&agent_version, custom.as_deref())?;
+    // Before connect: ensure_substrate below creates an IAM role, a security
+    // group and a Budgets alarm, and a script that cannot launch should not
+    // bring those into existence.
+    check_bake_user_data_fits(&rendered, custom.as_deref().map_or(0, str::len))?;
+
     let ctx = AwsContext::connect(config.region.as_deref())?;
     let substrate = ctx.ensure_substrate(config.budget_alarm_usd)?;
 
@@ -48,19 +66,6 @@ pub fn prepare(config: &Config) -> Result<Prepared, Error> {
         }
     };
 
-    // Custom provision script (burst.toml `provision`): read every run, even
-    // on the cache-hit path — its bytes are an image-key input, so an edit
-    // must miss the cache and rebake rather than reuse a stale AMI.
-    let custom = match &config.provision {
-        Some(path) => Some(
-            std::fs::read_to_string(path).map_err(|source| Error::ConfigRead {
-                path: path.clone(),
-                source,
-            })?,
-        ),
-        None => None,
-    };
-    let rendered = render_provision(&agent_version, custom.as_deref())?;
     let key = image_key(&ImageKeyInputs {
         provisioning_script: rendered.as_bytes(),
         base_image_id: &base_ami,

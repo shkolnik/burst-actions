@@ -36,8 +36,9 @@ In the repo you're bursting for:
 burst init owner/repo   # writes an annotated burst.toml; edit what you need
 ```
 
-Then: `burst bake` (once, cached after) → `burst up --auto` (or `burst up N`) → `burst status` →
-fleet self-terminates → `burst sweep` reaps stragglers.
+Then: `burst bake` (once, cached after) → `burst up --auto` (or `burst up N`, add `--detach` to
+launch and exit without watching) → `burst status` → fleet self-terminates → `burst sweep` reaps
+stragglers.
 
 What a job gets — one VM per job, a single sized gp3 root volume, the two timeout layers, and the
 `provision` hook for extra packages — is `docs/runner-contract.md`.
@@ -120,7 +121,8 @@ repo = "owner/repo"
 
 # Shell script appended to burst's provisioning script and run as root at bake
 # time, for packages your jobs need. Path is relative to this file. Its bytes
-# are part of the image cache key, so editing it forces a rebake.
+# are part of the image cache key, so editing it forces a rebake. Budget is
+# 6931 bytes; over-budget is refused at bake time with the exact byte counts.
 #provision = ".burst/provision.sh"
 
 # ---- cost -------------------------------------------------------------------

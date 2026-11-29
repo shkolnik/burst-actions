@@ -664,7 +664,8 @@ mod tests {
             | Error::BakeTimeout { .. }
             | Error::ForkApprovalTooWeak { .. }
             | Error::NoDefaultSubnet { .. }
-            | Error::PartialLaunch { .. }) => panic!("expected Error::GitHub, got {other:?}"),
+            | Error::PartialLaunch { .. }
+            | Error::UserDataTooLarge { .. }) => panic!("expected Error::GitHub, got {other:?}"),
         }
     }
 
@@ -836,7 +837,8 @@ mod tests {
             | Error::BakeTimeout { .. }
             | Error::ForkApprovalTooWeak { .. }
             | Error::NoDefaultSubnet { .. }
-            | Error::PartialLaunch { .. }) => panic!("expected Error::GitHub, got {other:?}"),
+            | Error::PartialLaunch { .. }
+            | Error::UserDataTooLarge { .. }) => panic!("expected Error::GitHub, got {other:?}"),
         }
     }
 
@@ -886,7 +888,8 @@ mod tests {
                 | Error::NoDefaultVpc { .. }
                 | Error::BakeTimeout { .. }
                 | Error::NoDefaultSubnet { .. }
-                | Error::PartialLaunch { .. }) => {
+                | Error::PartialLaunch { .. }
+                | Error::UserDataTooLarge { .. }) => {
                     panic!("expected Error::ForkApprovalTooWeak, got {other:?}")
                 }
             }

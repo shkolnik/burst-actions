@@ -21,10 +21,12 @@ pub struct UpArgs {
     pub spot: bool,
     pub yes: bool,
     pub ssh_key: Option<String>,
+    pub detach: bool,
 }
 
 /// Poll until every watched instance is gone. Returns Detached if Ctrl-C
-/// was received (closed set — the caller matches exhaustively).
+/// was received, or if `--detach` skipped the poll entirely (closed set —
+/// the caller matches exhaustively).
 #[derive(Debug, PartialEq, Eq)]
 pub enum WatchOutcome {
     FleetGone,
@@ -148,11 +150,24 @@ fn sleep_unless_detached(detach: &AtomicBool, total: Duration, slice: Duration) 
     }
 }
 
+/// `--detach` reports the manifest instead of polling: `DescribeInstances`
+/// is eventually consistent on the launch-time tags a fleet is filtered by,
+/// so one poll can answer "empty" over instances launched seconds ago — and
+/// that answer is `FleetGone`, which disarms the kill schedules and deletes
+/// the statefile. Ctrl-C detach keeps polling because by then a poll has
+/// already succeeded. Returns the live count to report, or None to watch.
+fn detach_without_polling(detach_requested: bool, manifest_len: usize) -> Option<usize> {
+    (detach_requested && manifest_len > 0).then_some(manifest_len)
+}
+
 /// Watch is scoped to the local manifest: only `ids` (the instances this
-/// invocation launched or knowingly adopted) count as fleet. A concurrent
-/// invocation's instances — even same repo, same tags — are invisible here,
-/// so this watcher exits when *its* fleet is gone, not when the repo
-/// quiesces.
+/// invocation launched or knowingly adopted) count as fleet, so this watcher
+/// exits when *its* fleet is gone, not when the repo quiesces.
+///
+/// The other invocation whose instances are invisible here is never a second
+/// one on this host — the per-repo lock refuses that outright. It is one on
+/// another host, which decision 7 permits with a confirm prompt and no
+/// cross-host lock.
 pub fn watch(
     cloud: &mut impl Cloud,
     repo: &RepoId,
@@ -328,16 +343,21 @@ pub fn run(config: &Config, args: &UpArgs) -> Result<(), Error> {
     // 10. Watch — observer only (invariant 3).
     let _ = ctrlc::set_handler(|| DETACH.store(true, Ordering::SeqCst));
     let watch_ids: Vec<String> = manifest.instances.iter().map(|r| r.id.clone()).collect();
-    match watch(
-        &mut p.cloud,
-        &config.repo,
-        &watch_ids,
-        &DETACH,
-        Duration::from_secs(30),
-    )? {
+    let outcome = match detach_without_polling(args.detach, manifest.instances.len()) {
+        Some(live) => WatchOutcome::Detached { live },
+        None => watch(
+            &mut p.cloud,
+            &config.repo,
+            &watch_ids,
+            &DETACH,
+            Duration::from_secs(30),
+        )?,
+    };
+    match outcome {
         WatchOutcome::Detached { live } => {
             println!(
-                "detaching — fleet still running ({live} instances); it will finish and self-terminate. Re-run `burst up` to re-attach, `burst down` to tear down"
+                "detaching — fleet still running ({live} instances); it will finish and self-terminate. {hint}",
+                hint = crate::error::REATTACH_HINT
             );
             // The statefile stays: it is the adoptable-residue signal.
             Ok(())
@@ -768,6 +788,25 @@ mod tests {
         assert!(
             start.elapsed() >= Duration::from_millis(120),
             "slicing must not shorten the poll interval"
+        );
+    }
+
+    /// The FleetGone branch disarms kill schedules and deletes the statefile.
+    /// Reaching it because one eventually-consistent poll missed a fleet
+    /// launched seconds ago would report "all clean" over live instances, so
+    /// --detach must not poll at all while the manifest holds anything.
+    #[test]
+    fn detach_reports_the_manifest_and_never_polls() {
+        assert_eq!(detach_without_polling(true, 3), Some(3));
+        assert_eq!(
+            detach_without_polling(true, 0),
+            None,
+            "an empty manifest has nothing to detach from — watch settles it"
+        );
+        assert_eq!(
+            detach_without_polling(false, 3),
+            None,
+            "without --detach the watcher polls as before"
         );
     }
 
